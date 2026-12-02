@@ -21,7 +21,7 @@
 
 ## Windows 一键懒人包 · 免安装
 
-**[下载 MuMuLocalQuality-v0.2.1.zip](downloads/MuMuLocalQuality-v0.2.1.zip)** · [SHA256 校验](downloads/MuMuLocalQuality-v0.2.1.zip.sha256) · [使用说明与源码](oneclick/README.md)
+**[下载 Windows 一键包（当前 0.2.1）](https://github.com/blackbluezyk/MuMu-Quality-Unlocker/raw/refs/heads/main/downloads/MuMuLocalQuality.zip)** · [SHA256 校验](https://github.com/blackbluezyk/MuMu-Quality-Unlocker/raw/refs/heads/main/downloads/MuMuLocalQuality.zip.sha256) · [固定版本 0.2.1](downloads/MuMuLocalQuality-v0.2.1.zip) · [使用说明与源码](oneclick/README.md)
 
 先启动 MuMu，解压新版 ZIP 后双击 **MuMuLocalQuality.exe**，点 **刷新实例**，在下拉列表中按名称和运行状态选择实际实例，先点 **读取状态** 核对 CLI / Android 版本和目标游戏包状态，再点 **一键开启**；随后手动重启游戏。列表不符时点“选择”指定正在使用的 MuMu 安装目录（也支持其 nx_main 或 shell 子目录）。多个实例时不会默认猜选 `0`；多份安装时要求明确选择目录。提供状态读取、关闭、带校验和的备份恢复。无需 Python 或管理员权限。程序未数字签名，请核对源码与校验值，不需要关闭安全防护。
 
