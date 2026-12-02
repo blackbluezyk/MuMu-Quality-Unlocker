@@ -11,14 +11,16 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("MuMu Local Quality")]
-[assembly: AssemblyVersion("0.2.0.0")]
+[assembly: AssemblyVersion("0.2.1.0")]
 internal static class Program
 {
     internal const string BackendHash = "__BACKEND_HASH__";
-    internal static byte[] Backend()
+    internal static string CheckedBackend()
     {
-        using (Stream input = Assembly.GetExecutingAssembly().GetManifestResourceStream("Backend.ps1"))
-        using (MemoryStream output = new MemoryStream()) { input.CopyTo(output); return output.ToArray(); }
+        string script = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Backend.ps1");
+        if (!File.Exists(script)) throw new FileNotFoundException("缺少 Backend.ps1，请完整解压同一版本的 ZIP。");
+        if (Hash(File.ReadAllBytes(script)) != BackendHash) throw new InvalidDataException("Backend.ps1 与当前程序版本不符，请重新解压完整 ZIP。");
+        return script;
     }
     internal static string Hash(byte[] bytes)
     { using (SHA256 hash = SHA256.Create()) return BitConverter.ToString(hash.ComputeHash(bytes)).Replace("-", "").ToLowerInvariant(); }
@@ -40,9 +42,13 @@ internal static class Program
         {
             Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
             bool selection = MainForm.VerifySelectionRules();
-            bool integrity = Hash(Backend()) == BackendHash;
+            bool integrity;
+            try { CheckedBackend(); integrity = true; }
+            catch (InvalidDataException) { integrity = false; }
+            catch (IOException) { integrity = false; }
+            catch (UnauthorizedAccessException) { integrity = false; }
             bool ok = integrity && selection;
-            Console.WriteLine("{\"resource_integrity\":" + integrity.ToString().ToLowerInvariant() + ",\"instance_selection\":" + selection.ToString().ToLowerInvariant() + ",\"live_settings_touched\":false,\"version\":\"0.2.0\"}");
+            Console.WriteLine("{\"resource_integrity\":" + integrity.ToString().ToLowerInvariant() + ",\"instance_selection\":" + selection.ToString().ToLowerInvariant() + ",\"live_settings_touched\":false,\"version\":\"0.2.1\"}");
             return ok ? 0 : 1;
         }
         Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
@@ -77,7 +83,7 @@ internal sealed class MainForm : Form
     public MainForm(bool previewMode)
     {
         preview = previewMode;
-        Text = "MuMu 本地画质助手 · 免安装 0.2.0"; ClientSize = new Size(760, 580);
+        Text = "MuMu 本地画质助手 · 免安装 0.2.1"; ClientSize = new Size(760, 580);
         FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; StartPosition = FormStartPosition.CenterScreen;
         Font = new Font("Microsoft YaHei UI", 10F); BackColor = Color.FromArgb(245, 247, 250);
         Label title = new Label { Text = "火影忍者 · 本地高清初始化", Font = new Font(Font.FontFamily, 18F, FontStyle.Bold), AutoSize = true, Location = new Point(24, 20) };
@@ -128,7 +134,7 @@ internal sealed class MainForm : Form
     {
         InstanceChoice old = index.SelectedItem as InstanceChoice;
         string retain = old != null && String.Equals(managerPath, manager, StringComparison.OrdinalIgnoreCase) ? old.Index : null;
-        string root = Path.GetDirectoryName(Path.GetDirectoryName(manager));
+        string root = Path.GetDirectoryName(manager);
         applying = true;
         try { install.Text = root; } finally { applying = false; }
         catalogRoot = install.Text.Trim(); managerPath = manager;
@@ -151,6 +157,7 @@ internal sealed class MainForm : Form
             string m = Path.Combine(Path.GetTempPath(), "MuMuFixture", "nx_main", "MuMuManager.exe");
             List<InstanceChoice> pair = new List<InstanceChoice> { new InstanceChoice { Index = "3", Name = "fixture A", Running = true }, new InstanceChoice { Index = "7", Name = "fixture B", Running = false } };
             f.ApplyCatalog(m, pair);
+            if (f.install.Text != Path.GetDirectoryName(m)) return false;
             if (f.index.SelectedIndex != -1 || f.enable.Enabled || f.status.Enabled) return false;
             f.index.SelectedIndex = 0;
             if (!f.enable.Enabled || !f.status.Enabled) return false;
@@ -181,12 +188,8 @@ internal sealed class MainForm : Form
     }
     private static Dictionary<string, object> Execute(string action, string root, string vm, string backup, string backups)
     {
-        byte[] bytes = Program.Backend(); if (Program.Hash(bytes) != Program.BackendHash) throw new Exception("内置脚本校验失败。");
-        string dir = Path.Combine(Path.GetTempPath(), "MuMuLocalQuality", Program.BackendHash); Directory.CreateDirectory(dir);
-        string script = Path.Combine(dir, "Backend.ps1");
-        if (File.Exists(script)) { if (Program.Hash(File.ReadAllBytes(script)) != Program.BackendHash) throw new Exception("临时脚本已被修改，停止执行。"); }
-        else { using (FileStream f = new FileStream(script, FileMode.CreateNew, FileAccess.Write, FileShare.None)) f.Write(bytes, 0, bytes.Length); }
-        string arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File " + Program.Quote(script) + " -Action " + action + " -BackupDirectory " + Program.Quote(backups) + " -AsJson";
+        string script = Program.CheckedBackend();
+        string arguments = "-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File " + Program.Quote(script) + " -Action " + action + " -BackupDirectory " + Program.Quote(backups) + " -AsJson";
         if (vm != null) arguments += " -VmIndex " + Program.Quote(vm);
         if (root.Length > 0) arguments += " -InstallPath " + Program.Quote(root);
         if (backup != null) arguments += " -BackupPath " + Program.Quote(backup);
@@ -204,13 +207,23 @@ internal sealed class MainForm : Form
             return new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(text);
         }
     }
+    private static string DescribeGame(string state)
+    {
+        switch (state) {
+            case "not_installed": return "未找到目标包 com.tencent.KiHan。请核对实例和游戏渠道；原生值为 on 也不能证明画质生效。";
+            case "running": return "目标游戏正在运行；若刚更改设置，请保存进度，退出游戏后重新进入同一场景对比。";
+            case "stopped": return "目标游戏已安装，当前未运行。请手动进入游戏后对比同一场景。";
+            case "not_checked": return "实例未启动，未查询游戏。";
+            default: return "当前 CLI 无法确认目标包状态；不能据此判断游戏未安装。";
+        }
+    }
     private void Run(string action, string backup)
     {
         if (busy) return;
         InstanceChoice selected = index.SelectedItem as InstanceChoice;
         if (action != "List" && (selected == null || managerPath == null || catalogRoot != install.Text.Trim()))
         { InvalidateCatalog(); output.Text = "请先刷新实例列表，再选择实际实例。"; return; }
-        string root = install.Text.Trim(), vm = selected == null ? null : selected.Index;
+        string root = action == "List" ? install.Text.Trim() : managerPath, vm = selected == null ? null : selected.Index;
         Busy(true); output.Text = action == "List" ? "正在读取实例列表（只读）…" : "正在执行 " + action + "…";
         ThreadPool.QueueUserWorkItem(delegate {
             Dictionary<string, object> data = null; string message;
@@ -230,6 +243,7 @@ internal sealed class MainForm : Form
                     if (native == "") native = "未设置";
                     message = "操作完成：" + action + " / 实例 #" + vm + "\r\n本地初始化值：" + native + "\r\n" +
                         ((bool)data["Written"] ? "已写入并读回核对；请手动重启游戏。" : "未修改当前设置。") + "\r\n" +
+                        ((action == "Status" || action == "Enable") ? "CLI 版本：" + data["ManagerVersion"] + " / Android：" + data["AndroidVersion"] + "\r\n" + DescribeGame(Convert.ToString(data["GameState"])) + "\r\n" : "") +
                         (data["BackupPath"] == null ? "" : "备份：" + data["BackupPath"] + "\r\n") + "注意：这不是自动验证画质提升或会员开通。";
                 }
             }

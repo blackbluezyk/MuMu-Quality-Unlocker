@@ -11,14 +11,19 @@ function Assert($Value,[string]$Message) {if (-not $Value) {throw $Message}}
 function New-Info([string]$Id,[bool]$Running=$true) {[pscustomobject]@{index=$Id;name=('fixture '+$Id);is_android_started=$Running;android_version='15.0';errcode=0}}
 function Reset-Mock {
     $script:Listing=@{'3'=(New-Info '3');'7'=(New-Info '7' $false)}|ConvertTo-Json -Depth 5 -Compress
-    $script:Selected=New-Info '3';$script:Removed=$false;$script:Calls=@();$script:Writes=0;$script:Native='off'
+    $script:Selected=New-Info '3';$script:Removed=$false;$script:Calls=@();$script:Writes=0;$script:Native='off';$script:AppReply='{"state":"running"}' 
 }
 function Invoke-MuMu([string[]]$Arguments) {
     $script:Calls+=,($Arguments)
     if ($Arguments[0] -eq 'info') {
         if ($Arguments[2] -eq 'all') {return $script:Listing}
         if ($script:Removed) {throw 'MuMuManager exit -200: player index not found'}
-        return ($script:Selected|ConvertTo-Json -Compress)
+        return ($script:Selected|ConvertTo-Json -Depth 5 -Compress)
+    }
+    if ($Arguments[0] -eq 'control') {
+        Assert (($Arguments -join ' ') -ceq ('control -v '+$Arguments[2]+' app info -pkg '+$script:Package)) 'Unexpected application query'
+        if ($null -eq $script:AppReply) {throw 'Unsupported fixture command'}
+        return $script:AppReply
     }
     Assert ($Arguments[0] -eq 'sh') 'Only native sh may follow info'
     if ($Arguments[4].StartsWith('getprop ')) {return $script:Native}
@@ -72,6 +77,44 @@ Case 'missing-installation-rejected' {Must-Throw {Select-ManagerCandidate @()}}
 Case 'explicit-root-and-nx-main-resolve-same' {$d=Join-Path $WorkDirectory 'install';$nx=Join-Path $d 'nx_main';[IO.Directory]::CreateDirectory($nx)|Out-Null;[IO.File]::WriteAllText((Join-Path $nx 'MuMuManager.exe'),'not executable - path fixture only');Assert ((Find-Manager $d) -eq (Find-Manager $nx)) 'Folder forms differ'}
 Case 'ui-has-list-not-number-field' {$s=[IO.File]::ReadAllText((Join-Path $SourceDirectory 'Launcher.cs'));Assert ($s -match 'ComboBox index' -and $s -notmatch 'NumericUpDown index' -and $s -match 'DropDownList') 'Missing explicit instance list'}
 Case 'ui-has-readonly-refresh' {$s=[IO.File]::ReadAllText((Join-Path $SourceDirectory 'Launcher.cs'));Assert ($s -match 'refresh.Click' -and $s -match 'Run\("List", null\)' -and $s -match 'InvalidateCatalog') 'Missing refresh or invalidation'}
+Case 'legacy-shell-and-explicit-exe' {
+    $d=Join-Path $WorkDirectory '旧版 [12]';$shell=Join-Path $d 'shell'
+    [IO.Directory]::CreateDirectory($shell)|Out-Null
+    $exe=Join-Path $shell 'MuMuManager.exe';[IO.File]::WriteAllText($exe,'fixture')
+    foreach ($path in @($d,$shell,$exe)){Assert ((Find-Manager $path) -eq $exe) 'Wrong CLI'}
+}
+Case 'cli-new-name-dual-layout-fails-closed' {
+    $d=Join-Path $WorkDirectory 'dual';$nx=Join-Path $d 'nx_main';$old=Join-Path $d 'shell'
+    [IO.Directory]::CreateDirectory($nx)|Out-Null;[IO.Directory]::CreateDirectory($old)|Out-Null
+    $exe=Join-Path $nx 'mumu-cli.exe';[IO.File]::WriteAllText($exe,'fixture')
+    Assert ((Find-Manager $d) -eq $exe) 'Missing CLI alias'
+    [IO.File]::WriteAllText((Join-Path $old 'MuMuManager.exe'),'fixture')
+    Must-Throw {Find-Manager $d};Assert ((Find-Manager $nx) -eq $exe) 'Could not disambiguate'
+    $orig=Join-Path $nx 'MuMuManager.exe';[IO.File]::WriteAllText($orig,'fixture')
+    Assert ((Find-Manager $nx) -eq $orig) 'Changed historical manager identity'
+    Assert ((Find-Manager $exe) -eq $exe) 'Explicit selection ignored'
+}
+Case 'unrelated-executable-rejected' {
+    $dir=Join-Path $WorkDirectory 'other';[IO.Directory]::CreateDirectory($dir)|Out-Null
+    $p=Join-Path $dir 'MuMuManager.exe';[IO.File]::WriteAllText($p,'fixture')
+    Must-Throw {Find-Manager $p}
+}
+Case 'flat-list-single-instance' {$script:Listing=(New-Info '7')|ConvertTo-Json;$r=Get-InstanceCatalog;Assert ($r.Instances.Count -eq 1 -and $r.Instances[0].Index -ceq '7') 'Wrong flat identity';No-Native}
+Case 'keyed-selected-info' {$script:Selected=@{'3'=(New-Info '3')};$r=Run-Action Status '3' '' '';Assert ($r.Instance -eq '3' -and $r.GameState -eq 'running' -and -not $r.Written) 'Keyed status failed'}
+Case 'wrong-key-on-selected-info' {$script:Selected=@{'7'=(New-Info '3')};Must-Throw {Run-Action Status '3' '' ''};No-Native}
+Case 'ambiguous-selected-info' {$script:Selected=@{'3'=(New-Info '3');'7'=(New-Info '7')};Must-Throw {Run-Action Status '3' '' ''};No-Native}
+Case 'singleton-array-not-an-object' {$script:Listing='[{"index":3,"is_android_started":true}]';Must-Throw {Get-Instances};No-Native}
+Case 'flat-array-index-rejected' {$script:Listing='{"index":[3],"is_android_started":true}';Must-Throw {Get-Instances};No-Native}
+Case 'flat-plus-map-rejected' {$script:Listing='{"index":3,"is_android_started":true,"7":{}}';Must-Throw {Get-Instances};No-Native}
+Case 'absent-game-despite-on-is-not-success' {
+    $script:AppReply='{"state":"not_installed"}';$script:Native='on';$r=Run-Action Status '3' '' ''
+    Assert ($r.NativeAfter -ceq 'on' -and $r.GameState -ceq 'not_installed' -and -not $r.Written) 'Missing package state lost'
+    $script:Calls=@();$dir=Join-Path $WorkDirectory 'no-game'
+    Must-Throw {Run-Action Enable '3' $dir ''} 'com.tencent.KiHan';No-Native;Assert (-not [IO.Directory]::Exists($dir)) 'Unexpected backup'
+}
+Case 'unsupported-package-query-is-unknown' {$script:AppReply=$null;$r=Run-Action Status '3' '' '';Assert ($r.GameState -ceq 'unknown' -and $r.NativeAfter -ceq 'off' -and -not $r.Written) 'Unsupported query guessed'}
+Case 'unrecognized-package-state-is-unknown' {$script:AppReply='{"result":"ok","state":"unexpected"}';Assert ((Get-GameState '3') -ceq 'unknown') 'Unknown state guessed'}
+Case 'installed-not-running-is-not-absent' {$script:AppReply='{"state":"stopped"}';$r=Run-Action Status '3' '' '';Assert ($r.GameState -ceq 'stopped') 'Stopped game mistaken for missing'}
 $fails=@($results|Where-Object {-not $_.pass}).Count
 $report=[ordered]@{checks=$results.Count;passed=$results.Count-$fails;failed=$fails;engine=$PSVersionTable.PSVersion.ToString();source=$SourceDirectory;live_mumu_called=$false;tests=@($results.ToArray())}
 $report|ConvertTo-Json -Depth 7|Set-Content -LiteralPath (Join-Path $WorkDirectory 'results.json') -Encoding UTF8

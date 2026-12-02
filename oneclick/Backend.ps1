@@ -14,37 +14,48 @@ $script:Property='nemud.tool.com.tencent.KiHan.picfx'
 $script:Package='com.tencent.KiHan'
 
 function Resolve-ManagerCandidate([string]$Root) {
-    if (-not $Root) {return}
-    foreach ($p in @([IO.Path]::Combine($Root,'nx_main\MuMuManager.exe'),[IO.Path]::Combine($Root,'MuMuManager.exe'))) {
-        if ((Split-Path (Split-Path $p -Parent) -Leaf) -ieq 'nx_main' -and (Test-Path -LiteralPath $p -PathType Leaf -ErrorAction SilentlyContinue)) {
-            return (Resolve-Path -LiteralPath $p).Path
+    if ([string]::IsNullOrWhiteSpace($Root)) {return}
+    $names=@('MuMuManager.exe','mumu-cli.exe')
+    $layouts=@('nx_main','shell')
+    # No PATH search or recursion. Keep using the historical executable if both names exist.
+    $item=Get-Item -LiteralPath $Root -ErrorAction SilentlyContinue
+    if (-not $item -or $item.PSProvider.Name -ne 'FileSystem') {return}
+    if (-not $item.PSIsContainer) {
+        if ($item.Name -in $names -and $item.Directory.Name -in $layouts) {return $item.FullName}
+        return
+    }
+    $dirs=if ($item.Name -in $layouts) {$item.FullName} else {
+        foreach ($layout in $layouts) {[IO.Path]::Combine($item.FullName,$layout)}
+    }
+    foreach ($dir in $dirs) {
+        foreach ($name in $names) {
+            $path=[IO.Path]::Combine($dir,$name)
+            if ([IO.File]::Exists($path)) {$path;break}
         }
     }
 }
 
 function Find-Manager([string]$Root) {
     if ($Root) {
-        $p=Resolve-ManagerCandidate $Root
-        if (-not $p) { throw '所选目录未找到 nx_main\MuMuManager.exe，请选择正在使用的 MuMu 安装目录（也可选择 nx_main）。' }
-        return $p
+        $found=@(Resolve-ManagerCandidate $Root)
+        if (-not $found.Count) { throw '未找到管理器。请选择含 nx_main 或 shell 的 MuMu 安装目录，或直接选择这两个子目录之一；支持 MuMuManager.exe 和 mumu-cli.exe。' }
+        return Select-ManagerCandidate $found
     }
     $candidates=New-Object 'System.Collections.Generic.List[string]'
     foreach ($key in @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*','HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*')) {
         foreach ($entry in @(Get-ItemProperty $key -ErrorAction SilentlyContinue | Where-Object {$_.DisplayName -match 'MuMu' -and $_.InstallLocation})) {
-            $p=Resolve-ManagerCandidate $entry.InstallLocation
-            if ($p) {$candidates.Add($p)}
+            foreach ($p in @(Resolve-ManagerCandidate $entry.InstallLocation)) {$candidates.Add($p)}
         }
     }
-    foreach ($root in @('E:\MuMuPlayer','D:\MuMuPlayer','C:\Program Files\Netease\MuMuPlayer','C:\Program Files\MuMuPlayer-12.0')) {
-        $p=Resolve-ManagerCandidate $root
-        if ($p) {$candidates.Add($p)}
+    foreach ($root in @('E:\MuMuPlayer','D:\MuMuPlayer','C:\Program Files\Netease\MuMuPlayer','C:\Program Files\MuMuPlayer-12.0',(Join-Path $env:ProgramFiles 'Netease\MuMuPlayer-12.0'),(Join-Path $env:ProgramFiles 'Netease\MuMu'))) {
+        foreach ($p in @(Resolve-ManagerCandidate $root)) {$candidates.Add($p)}
     }
     return Select-ManagerCandidate @($candidates.ToArray())
 }
 
 function Select-ManagerCandidate([string[]]$Candidates) {
     $unique=@($Candidates | Where-Object {$_} | Sort-Object -Unique)
-    if ($unique.Count -gt 1) {throw ('检测到多份 MuMu 安装，不能自动猜选。请点“选择”指定正在使用的安装目录：'+($unique -join '; '))}
+    if ($unique.Count -gt 1) {throw ('检测到多份 MuMu 安装，不能自动猜选。请点“选择”指定正在使用的 nx_main 或 shell 子目录：'+($unique -join '; '))}
     if ($unique.Count -eq 1) {return $unique[0]}
     throw '未找到 MuMu。请点“选择”指定正在使用的安装目录；本工具不会安装模拟器。'
 }
@@ -74,19 +85,32 @@ function Invoke-MuMu([string[]]$Arguments) {
 
 function Assert-InstanceInfo($Info,[string]$Index) {
     if ($null -eq $Info -or $Info -isnot [pscustomobject] -or
-        -not $Info.PSObject.Properties['index'] -or [string]$Info.index -cne $Index -or
+        -not $Info.PSObject.Properties['index'] -or
+        ($Info.index -isnot [string] -and $Info.index -isnot [int] -and $Info.index -isnot [long]) -or [string]$Info.index -cne $Index -or
         -not $Info.PSObject.Properties['is_android_started'] -or $Info.is_android_started -isnot [bool]) {
         throw "实例 $Index 的身份或运行状态无法确认，请刷新列表。"
     }
     Assert-ManagerReply ($Info|ConvertTo-Json -Depth 8 -Compress) 0
 }
 
+function Convert-InfoReply([string]$Text) {
+    if (-not $Text.TrimStart().StartsWith('{')) {throw '实例信息不是 JSON 对象，请核对安装目录和管理器版本。'}
+    return ($Text | ConvertFrom-Json -ErrorAction Stop)
+}
+
+function Get-InfoEntries($Listing) {
+    if ($Listing.PSObject.Properties['index']) {
+        if (@($Listing.PSObject.Properties | Where-Object {$_.Name -match '^\d+$'}).Count) {throw '实例信息混合了两种格式，已停止。'}
+        [pscustomobject]@{Name=[string]$Listing.index;Value=$Listing}
+    } else {$Listing.PSObject.Properties}
+}
+
 function Get-Instances {
     $text=Invoke-MuMu @('info','-v','all')
-    $listing=$text|ConvertFrom-Json -ErrorAction Stop
+    $listing=Convert-InfoReply $text
     if ($null -eq $listing -or $listing -isnot [pscustomobject] -or $listing -is [ValueType] -or $listing -is [string]) {throw '实例列表格式不受支持；请检查 MuMu 版本与安装目录。'}
     $items=@()
-    foreach ($entry in $listing.PSObject.Properties) {
+    foreach ($entry in @(Get-InfoEntries $listing)) {
         $number=0
         if ($entry.Name -notmatch '^(0|[1-9][0-9]*)$' -or -not [int]::TryParse($entry.Name,[ref]$number)) {throw '实例列表含无效编号，已停止；不会猜选实例。'}
         $i=$entry.Value
@@ -97,8 +121,27 @@ function Get-Instances {
     return $items | Sort-Object {[int]$_.Index}
 }
 
+function Get-CliVersion {
+    if (![IO.File]::Exists($script:Manager)) {return 'unknown'}
+    try {
+        $version=[Diagnostics.FileVersionInfo]::GetVersionInfo($script:Manager).FileVersion
+        if ($version) {return $version}
+    } catch {}
+    return 'unknown'
+}
+
+function Get-GameState([string]$Index) {
+    # Optional, read-only query. Never enumerate other apps or guess when unavailable.
+    try {
+        $reply=Invoke-MuMu @('control','-v',$Index,'app','info','-pkg',$script:Package)
+        $obj=Convert-InfoReply $reply
+        if ($obj.state -is [string] -and $obj.state -cin @('running','stopped','not_installed')) {return $obj.state}
+    } catch {}
+    return 'unknown'
+}
+
 function Get-InstanceCatalog {
-    [pscustomobject]@{Action='List';Manager=$script:Manager;Instances=@(Get-Instances);Written=$false}
+    [pscustomobject]@{Action='List';Manager=$script:Manager;ManagerVersion=(Get-CliVersion);Instances=@(Get-Instances);Written=$false}
 }
 
 function Assert-Value([AllowEmptyString()][string]$Value) {
@@ -167,11 +210,23 @@ function Run-Action([string]$Operation,[string]$Index,[string]$Directory,[string
         throw ('实例编号 '+$Index+' 不在当前安装的列表中。请刷新并重新选择；可用编号：'+($available.Index -join ', ')+ '。若列表为空或不符，请核对 MuMu 安装目录。')
     }
     $infoText=Invoke-MuMu @('info','-v',$Index)
-    $info=$infoText|ConvertFrom-Json -ErrorAction Stop
+    $rows=@(Get-InfoEntries (Convert-InfoReply $infoText))
+    if ($rows.Count -ne 1 -or $rows[0].Name -cne $Index) {throw "实例 $Index 的身份不符，请刷新后重新选择。"}
+    $info=$rows[0].Value
     Assert-InstanceInfo $info $Index
     $running=($info.is_android_started -eq $true)
     $before=$null;$after=$null;$desired=$null;$saved=$null;$written=$false
-    if ($running) {$before=Read-NativeValue $Index;$after=$before}
+    $gameState='not_checked'
+    if ($running) {
+        if ($Operation -in @('Status','Enable')) {$gameState=Get-GameState $Index}
+        if ($Operation -eq 'Enable' -and $gameState -eq 'not_installed') {
+            throw "实例 $Index 没有目标包 com.tencent.KiHan。请核对实例和游戏渠道；未写入，也未创建备份。"
+        }
+        try {$before=Read-NativeValue $Index;$after=$before} catch {
+            if ($Operation -ne 'Status') {throw}
+            throw ("无法读取原生初始化值；未修改设置。CLI=$(Get-CliVersion) / Android=$($info.android_version) / 实例=$Index / 游戏=$gameState。"+$_.Exception.Message)
+        }
+    }
     elseif ($Operation -ne 'Status') {throw '所选实例尚未启动，请先手动启动，再刷新列表；未自动启动或重启。'}
     switch ($Operation) {
         'Status' {}
@@ -185,7 +240,7 @@ function Run-Action([string]$Operation,[string]$Index,[string]$Directory,[string
         Read-Snapshot $saved $Index ([string]$info.android_version)|Out-Null
         $after=Write-NativeValue $Index $desired;$written=$true
     }
-    [pscustomobject]@{Action=$Operation;Instance=$Index;Running=$running;NativeBefore=$before;NativeAfter=$after;Written=$written;BackupPath=$saved;TextureEffectAutomaticallyVerified=$false;GuiSwitchVerified=$false;Manager=$script:Manager;RestartGameManually=$written}
+    [pscustomobject]@{Action=$Operation;Instance=$Index;AndroidVersion=[string]$info.android_version;ManagerVersion=(Get-CliVersion);GameState=$gameState;Running=$running;NativeBefore=$before;NativeAfter=$after;Written=$written;BackupPath=$saved;TextureEffectAutomaticallyVerified=$false;GuiSwitchVerified=$false;Manager=$script:Manager;RestartGameManually=$written}
 }
 
 if ($MyInvocation.InvocationName -eq '.') {return}

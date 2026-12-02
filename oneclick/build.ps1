@@ -14,9 +14,12 @@ $generated=Join-Path $OutputDirectory 'Launcher.generated.cs'
 $exe=Join-Path $OutputDirectory 'MuMuLocalQuality.exe'
 $args=@('/nologo','/utf8output','/codepage:65001','/target:winexe','/optimize+','/platform:anycpu',
     ('/out:'+$exe),('/win32manifest:'+(Join-Path $PSScriptRoot 'app.manifest')),
-    ('/resource:'+$backend+',Backend.ps1'),('/reference:'+(Join-Path $framework 'System.Windows.Forms.dll')),
+    ('/reference:'+(Join-Path $framework 'System.Windows.Forms.dll')),
     ('/reference:'+(Join-Path $framework 'System.Drawing.dll')),('/reference:'+(Join-Path $framework 'System.Web.Extensions.dll')),$generated)
 & $compiler @args
 if ($LASTEXITCODE -ne 0) {throw 'C# compilation failed.'}
+$sidecar=Join-Path $OutputDirectory 'Backend.ps1'
+if (![string]::Equals($backend,$sidecar,[StringComparison]::OrdinalIgnoreCase)) {[IO.File]::Copy($backend,$sidecar,$true)}
+if ((Get-FileHash -LiteralPath $sidecar -Algorithm SHA256).Hash -ine $hash) {throw 'Build backend verification failed.'}
 Write-Output ('BUILT='+$exe)
 Write-Output ('SHA256='+(Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash)

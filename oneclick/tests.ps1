@@ -13,6 +13,10 @@ function Invoke-MuMu([string[]]$Arguments) {
     if ($script:NativeFailure) {throw 'Fixture CLI error'}
     if ($Arguments[0] -eq 'info' -and $Arguments[2] -eq 'all') {return (@{'0'=@{index='0';is_android_started=$script:Running;android_version='15.0';name='fixture';error_code=0}}|ConvertTo-Json -Compress)}
     if ($Arguments[0] -eq 'info') {return (@{index=$Arguments[2];is_android_started=$script:Running;android_version='15.0';error_code=0}|ConvertTo-Json -Compress)}
+    if ($Arguments[0] -eq 'control') {
+        Assert (($Arguments -join ' ') -ceq ('control -v '+$Arguments[2]+' app info -pkg '+$script:Package)) 'Unexpected game action'
+        return '{"state":"running"}'
+    }
     Assert ($Arguments[0] -eq 'sh') 'Must use native sh, not adb'
     if ($Arguments[4] -eq ('getprop '+$script:Property)) {return $script:Native}
     $prefix='setprop '+$script:Property+' '
@@ -53,7 +57,7 @@ Case 'failed-backup-prevents-write' {$file=Join-Path $WorkDirectory 'not-a-direc
 Case 'same-second-snapshots-unique' {$a=New-Backup 'collision';$b=New-Backup 'collision';Assert ($a -ne $b -and (Test-Path -LiteralPath $a) -and (Test-Path -LiteralPath $b)) 'Backup overwritten'}
 Case 'instance-injection-rejected' {Must-Throw {Run-Action Enable '0;echo injected' '' ''};Assert ($script:Writes -eq 0) 'Index injection'}
 Case 'never-claims-automatic-quality' {$r=Run-Action Status '0' '' '';Assert (-not $r.TextureEffectAutomaticallyVerified -and -not $r.GuiSwitchVerified) 'Unverified visual claim'}
-Case 'only-one-scoped-property-written' {$r=Run-Action Enable '0' (Join-Path $WorkDirectory 'scope') '';Assert ($script:Writes -eq 1) 'Unexpected write count';foreach($call in $script:Calls){Assert ($call[0] -in @('info','sh')) 'Unexpected game/device command'}}
+Case 'only-one-scoped-property-written' {$r=Run-Action Enable '0' (Join-Path $WorkDirectory 'scope') '';Assert ($script:Writes -eq 1) 'Unexpected write count';foreach($call in $script:Calls){Assert ($call[0] -in @('info','sh','control')) 'Unexpected game/device command'}}
 $fails=@($results|Where-Object {-not $_.pass}).Count
 $report=[ordered]@{checks=$results.Count;passed=$results.Count-$fails;failed=$fails;engine=$PSVersionTable.PSVersion.ToString();live_mumu_called=$false;tests=@($results.ToArray())}
 $report|ConvertTo-Json -Depth 6|Set-Content -LiteralPath (Join-Path $WorkDirectory 'results.json') -Encoding UTF8
