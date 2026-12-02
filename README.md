@@ -21,7 +21,7 @@
 
 ## Windows 一键懒人包 · 免安装
 
-**[下载 Windows 一键包（当前 0.2.1）](https://github.com/blackbluezyk/MuMu-Quality-Unlocker/raw/refs/heads/main/downloads/MuMuLocalQuality.zip)** · [SHA256 校验](https://github.com/blackbluezyk/MuMu-Quality-Unlocker/raw/refs/heads/main/downloads/MuMuLocalQuality.zip.sha256) · [固定版本 0.2.1](downloads/MuMuLocalQuality-v0.2.1.zip) · [使用说明与源码](oneclick/README.md)
+**[下载 Windows 一键包（当前 0.2.2）](https://github.com/blackbluezyk/MuMu-Quality-Unlocker/raw/refs/heads/main/downloads/MuMuLocalQuality.zip)** · [SHA256 校验](https://github.com/blackbluezyk/MuMu-Quality-Unlocker/raw/refs/heads/main/downloads/MuMuLocalQuality.zip.sha256) · [固定版本 0.2.2](downloads/MuMuLocalQuality-v0.2.2.zip) · [使用说明与源码](oneclick/README.md)
 
 先启动 MuMu，解压新版 ZIP 后双击 **MuMuLocalQuality.exe**，点 **刷新实例**，在下拉列表中按名称和运行状态选择实际实例，先点 **读取状态** 核对 CLI / Android 版本和目标游戏包状态，再点 **一键开启**；随后手动重启游戏。列表不符时点“选择”指定正在使用的 MuMu 安装目录（也支持其 nx_main 或 shell 子目录）。多个实例时不会默认猜选 `0`；多份安装时要求明确选择目录。提供状态读取、关闭、带校验和的备份恢复。无需 Python 或管理员权限。程序未数字签名，请核对源码与校验值，不需要关闭安全防护。
 
@@ -31,7 +31,9 @@
 
 懒人包增加实例枚举、缺失编号、实例移除/停止、错误码与安装目录歧义测试，并包含 EXE 编译/同目录后端校验/UI 选择规则及隔离 CLI 进程检查。测试不修改真实模拟器。构建与完整源码见 [oneclick](oneclick/)。
 
-说明：懒人包组件更新为 **0.2.1**，项目版本为 **0.2.2**；旧 0.1.0 压缩包仅保留为历史归档，不要与新版文件混用。懒人包与命令行 picfx 快照格式不同，请分别使用创建该快照的工具恢复。
+遇到“没效果”，可在一键包点击 **读取状态 → 复制诊断摘要**；摘要只包含排查所需字段，不含路径或实例名。刷新后若原实例已消失，即使只剩一个，也须手动重选。
+
+说明：懒人包组件更新为 **0.2.2**，项目版本为 **0.2.3**；旧 0.1.0 压缩包仅保留为历史归档，不要与新版文件混用。懒人包与命令行 picfx 快照格式不同，请分别使用创建该快照的工具恢复。
 
 ### 遇到 `-200 / player index not found`
 

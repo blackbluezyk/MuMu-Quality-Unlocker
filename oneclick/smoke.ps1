@@ -25,7 +25,8 @@ try {
     $exe=Join-Path $WorkDirectory 'build\MuMuLocalQuality.exe'
     $r=Invoke-Child $exe '--self-test'
     $j=$r.Stdout|ConvertFrom-Json
-    Assert ($r.Exit -eq 0 -and $j.resource_integrity -and $j.instance_selection -and -not $j.live_settings_touched) 'EXE self-test failed'
+    $version=([Reflection.AssemblyName]::GetAssemblyName($exe)).Version.ToString(3)
+    Assert ($r.Exit -eq 0 -and $j.resource_integrity -and $j.instance_selection -and $j.feedback_summary -and $j.version -eq $version -and -not $j.live_settings_touched) 'EXE self-test failed'
     $nx=Join-Path $WorkDirectory 'fixture\nx_main';[IO.Directory]::CreateDirectory($nx)|Out-Null
     $code=@'
 using System;

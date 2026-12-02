@@ -11,9 +11,10 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("MuMu Local Quality")]
-[assembly: AssemblyVersion("0.2.1.0")]
+[assembly: AssemblyVersion("0.2.2.0")]
 internal static class Program
 {
+    internal static readonly string VersionLabel = typeof(Program).Assembly.GetName().Version.ToString(3);
     internal const string BackendHash = "__BACKEND_HASH__";
     internal static string CheckedBackend()
     {
@@ -38,6 +39,7 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        if (args.Length == 1 && args[0] == "--version") { Console.WriteLine(VersionLabel); return 0; }
         if (args.Length == 1 && args[0] == "--self-test")
         {
             Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
@@ -47,8 +49,9 @@ internal static class Program
             catch (InvalidDataException) { integrity = false; }
             catch (IOException) { integrity = false; }
             catch (UnauthorizedAccessException) { integrity = false; }
-            bool ok = integrity && selection;
-            Console.WriteLine("{\"resource_integrity\":" + integrity.ToString().ToLowerInvariant() + ",\"instance_selection\":" + selection.ToString().ToLowerInvariant() + ",\"live_settings_touched\":false,\"version\":\"0.2.1\"}");
+            bool feedback = MainForm.VerifyFeedbackRules();
+            bool ok = integrity && selection && feedback;
+            Console.WriteLine("{\"resource_integrity\":" + integrity.ToString().ToLowerInvariant() + ",\"instance_selection\":" + selection.ToString().ToLowerInvariant() + ",\"feedback_summary\":" + feedback.ToString().ToLowerInvariant() + ",\"live_settings_touched\":false,\"version\":\"" + VersionLabel + "\"}");
             return ok ? 0 : 1;
         }
         Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
@@ -76,14 +79,17 @@ internal sealed class MainForm : Form
     private ComboBox index = new ComboBox();
     private Button enable = new Button(), disable = new Button(), status = new Button(), restore = new Button(), browse = new Button(), refresh = new Button();
     private string backupDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MuMuLocalQuality", "backups");
-    private string managerPath, catalogRoot;
+    private readonly Button copySummary = new Button();
+    private string managerPath, catalogRoot, feedbackText;
+    private bool mustChoose;
+    private void ClearFeedback() { feedbackText = null; copySummary.Enabled = false; }
     private bool preview, busy, applying;
     protected override bool ShowWithoutActivation { get { return preview; } }
     public MainForm() : this(false) { }
     public MainForm(bool previewMode)
     {
         preview = previewMode;
-        Text = "MuMu 本地画质助手 · 免安装 0.2.1"; ClientSize = new Size(760, 580);
+        Text = "MuMu 本地画质助手 · 免安装 " + Program.VersionLabel; ClientSize = new Size(760, 580);
         FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; StartPosition = FormStartPosition.CenterScreen;
         Font = new Font("Microsoft YaHei UI", 10F); BackColor = Color.FromArgb(245, 247, 250);
         Label title = new Label { Text = "火影忍者 · 本地高清初始化", Font = new Font(Font.FontFamily, 18F, FontStyle.Bold), AutoSize = true, Location = new Point(24, 20) };
@@ -97,7 +103,9 @@ internal sealed class MainForm : Form
         };
         Label instanceLabel = new Label { Text = "选择实例", Location = new Point(24, 194), AutoSize = true };
         index.DropDownStyle = ComboBoxStyle.DropDownList; index.SetBounds(108, 190, 516, 30);
-        index.SelectedIndexChanged += delegate { UpdateButtons(); };
+        index.SelectedIndexChanged += delegate {
+            ClearFeedback(); if (index.SelectedIndex >= 0) mustChoose = false; UpdateButtons();
+        };
         refresh.Text = "刷新实例"; refresh.SetBounds(634, 188, 102, 34); refresh.Click += delegate { Run("List", null); };
         Label selectionHint = new Label { Text = "显示真实编号、名称、运行状态；多个实例时须主动选择。", Location = new Point(108, 224), Size = new Size(620, 24), ForeColor = Color.DimGray };
         enable.Text = "一键开启"; disable.Text = "关闭"; status.Text = "读取状态"; restore.Text = "恢复备份…";
@@ -107,23 +115,36 @@ internal sealed class MainForm : Form
         restore.Click += delegate {
             using (OpenFileDialog d = new OpenFileDialog()) { d.Filter = "本工具备份 (*.json)|*.json"; if (Directory.Exists(backupDir)) d.InitialDirectory = backupDir; if (d.ShowDialog(this) == DialogResult.OK) Run("Restore", d.FileName); }
         };
-        output.SetBounds(24, 320, 710, 158); output.Multiline = true; output.ReadOnly = true; output.ScrollBars = ScrollBars.Vertical; output.BackColor = Color.White;
+        output.SetBounds(24, 320, 710, 140); output.Multiline = true; output.ReadOnly = true; output.ScrollBars = ScrollBars.Vertical; output.BackColor = Color.White;
         output.Text = "先刷新实例列表，再选择要操作的实例。\r\n不会自动启动、重启游戏、安装更新或登录账号。";
+        copySummary.Text = "复制诊断摘要"; copySummary.SetBounds(562, 466, 172, 32); copySummary.Enabled = false;
+        copySummary.Click += delegate {
+            if (String.IsNullOrEmpty(feedbackText)) return;
+            try { Clipboard.SetText(feedbackText); }
+            catch (System.Runtime.InteropServices.ExternalException) {
+                MessageBox.Show(this, "剪贴板正忙，请稍后重试。", "无法复制");
+                return;
+            }
+            if (!output.Text.EndsWith("诊断摘要已复制。")) output.AppendText("\r\n诊断摘要已复制。");
+        };
+        Label privacy = new Label { Text = "诊断摘要不含路径、实例名和原始日志；仅在点击时复制。", Location = new Point(24, 472), Size = new Size(530, 25), ForeColor = Color.DimGray };
         Label warning = new Label { Text = "开启后请手动重启游戏。高清缓存最多可能占 20 GB，关闭可能清理缓存。\n备份保存在当前用户的应用数据目录；不保证所有模拟器版本通用。", Location = new Point(24, 500), Size = new Size(710, 56), ForeColor = Color.FromArgb(110, 75, 20) };
-        Controls.AddRange(new Control[] { title, note, pathLabel, install, browse, instanceLabel, index, refresh, selectionHint, enable, disable, status, restore, output, warning });
+        Controls.AddRange(new Control[] { title, note, pathLabel, install, browse, instanceLabel, index, refresh, selectionHint, enable, disable, status, restore, output, copySummary, privacy, warning });
         UpdateButtons();
         if (preview) { StartPosition = FormStartPosition.Manual; Location = new Point(-32000, -32000); ShowInTaskbar = false; Opacity = 0; }
         else Shown += delegate { Run("List", null); };
     }
     private void InvalidateCatalog()
     {
-        managerPath = null; catalogRoot = null; index.Items.Clear();
+        if (index.SelectedItem != null) mustChoose = true;
+        ClearFeedback(); managerPath = null; catalogRoot = null; index.Items.Clear();
         output.Text = "安装目录已改变，请刷新实例列表。未修改模拟器设置。"; UpdateButtons();
     }
     private void UpdateButtons()
     {
         InstanceChoice selected = index.SelectedItem as InstanceChoice;
         bool valid = !busy && selected != null && managerPath != null && catalogRoot == install.Text.Trim();
+        copySummary.Enabled = !busy && !String.IsNullOrEmpty(feedbackText);
         enable.Enabled = disable.Enabled = restore.Enabled = valid && selected.Running;
         status.Enabled = valid;
         refresh.Enabled = browse.Enabled = install.Enabled = !busy;
@@ -134,6 +155,8 @@ internal sealed class MainForm : Form
     {
         InstanceChoice old = index.SelectedItem as InstanceChoice;
         string retain = old != null && String.Equals(managerPath, manager, StringComparison.OrdinalIgnoreCase) ? old.Index : null;
+        if (old != null && (retain == null || !choices.Exists(delegate(InstanceChoice c) { return c.Index == retain; })))
+            mustChoose = true;
         string root = Path.GetDirectoryName(manager);
         applying = true;
         try { install.Text = root; } finally { applying = false; }
@@ -142,7 +165,7 @@ internal sealed class MainForm : Form
         foreach (InstanceChoice choice in choices) index.Items.Add(choice);
         index.SelectedIndex = -1;
         for (int i = 0; i < choices.Count; i++) if (choices[i].Index == retain) index.SelectedIndex = i;
-        if (index.SelectedIndex < 0 && choices.Count == 1) index.SelectedIndex = 0;
+        if (!mustChoose && index.SelectedIndex < 0 && choices.Count == 1) index.SelectedIndex = 0;
         UpdateButtons();
     }
     internal static bool VerifySelectionRules()
@@ -163,6 +186,11 @@ internal sealed class MainForm : Form
             if (!f.enable.Enabled || !f.status.Enabled) return false;
             f.ApplyCatalog(m, pair);
             if (((InstanceChoice)f.index.SelectedItem).Index != "3") return false;
+            // A refresh may remove the old VM; the sole remaining VM is not consent to retarget.
+            f.ApplyCatalog(m, new List<InstanceChoice> { pair[1] });
+            f.ApplyCatalog(m, new List<InstanceChoice> { pair[1] });
+            if (f.index.SelectedIndex != -1 || f.enable.Enabled || f.status.Enabled) return false;
+            f.ApplyCatalog(m, pair);
             f.index.SelectedIndex = 1;
             if (f.enable.Enabled || !f.status.Enabled) return false;
             f.ApplyCatalog(m, new List<InstanceChoice> { pair[1] });
@@ -207,6 +235,42 @@ internal sealed class MainForm : Form
             return new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(text);
         }
     }
+    private static string SafeField(Dictionary<string,object> data, string key, string pattern)
+    {
+        object value;
+        if (data == null || !data.TryGetValue(key, out value) || value == null) return "unknown";
+        string s = Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture);
+        return s.Length <= 32 && System.Text.RegularExpressions.Regex.IsMatch(s, @"\A(?:" + pattern + @")\z") ? s : "unknown";
+    }
+    internal static string Feedback(string action, string vm, Dictionary<string,object> data)
+    {
+        // Build from a fixed allowlist, never redact an arbitrary error, path, display name, or console log.
+        bool knownAction = action == "List" || action == "Status" || action == "Enable" || action == "Disable" || action == "Restore";
+        string id = action != "List" && vm != null && System.Text.RegularExpressions.Regex.IsMatch(vm, @"\A[0-9]{1,10}\z") ? vm : "-";
+        const string ver = @"[0-9]{1,6}(?:\.[0-9]{1,6}){0,3}";
+        object native;
+        bool unset = data != null && data.ContainsKey("Running") && Object.Equals(data["Running"], true)
+                  && data.TryGetValue("NativeAfter", out native) && Object.Equals(native, "");
+        return "MuMuLocalQuality " + Program.VersionLabel + "\r\n操作=" + (knownAction ? action : "unknown")
+            + "  结果=" + (data == null ? "未完成" : "已完成") + "  实例=" + id
+            + "\r\nCLI=" + SafeField(data, "ManagerVersion", ver) + "  Android=" + SafeField(data, "AndroidVersion", ver)
+            + "\r\n游戏包状态=" + SafeField(data, "GameState", "running|stopped|not_installed|not_checked|unknown")
+            + "  初始化=" + (unset ? "unset" : SafeField(data, "NativeAfter", "on|off")) + "  画质效果=未测量";
+    }
+    internal static bool VerifyFeedbackRules()
+    {
+        var data = new Dictionary<string,object> { {"ManagerVersion","6.8.8.0"}, {"AndroidVersion","15"}, {"GameState","not_installed"}, {"NativeAfter","on"}, {"Name","PRIVATE"}, {"BackupPath",@"C:\PRIVATE"}, {"Running",true} };
+        string ok = Feedback("Status", "7", data);
+        if (!ok.Contains("实例=7") || !ok.Contains("6.8.8.0") || !ok.Contains("not_installed") || !ok.Contains("初始化=on") || ok.Contains("PRIVATE")) return false;
+        data["AndroidVersion"]="15\nPRIVATE"; data["GameState"]="PRIVATE"; data["ManagerVersion"]=@"C:\PRIVATE"; data["NativeAfter"]="";
+        string dirty = Feedback("Status","PRIVATE",data);
+        if (dirty.Contains("PRIVATE") || !dirty.Contains("初始化=unset")) return false;
+        if (!Feedback("List","7",null).Contains("未完成  实例=-") || !Feedback("Status","7",null).Contains("初始化=unknown")) return false;
+        using (MainForm f = new MainForm(true)) {
+            f.feedbackText=ok; f.Busy(false); if (!f.copySummary.Enabled) return false;
+            f.InvalidateCatalog(); return f.feedbackText==null && !f.copySummary.Enabled;
+        }
+    }
     private static string DescribeGame(string state)
     {
         switch (state) {
@@ -224,9 +288,9 @@ internal sealed class MainForm : Form
         if (action != "List" && (selected == null || managerPath == null || catalogRoot != install.Text.Trim()))
         { InvalidateCatalog(); output.Text = "请先刷新实例列表，再选择实际实例。"; return; }
         string root = action == "List" ? install.Text.Trim() : managerPath, vm = selected == null ? null : selected.Index;
-        Busy(true); output.Text = action == "List" ? "正在读取实例列表（只读）…" : "正在执行 " + action + "…";
+        ClearFeedback(); Busy(true); output.Text = action == "List" ? "正在读取实例列表（只读）…" : "正在执行 " + action + "…";
         ThreadPool.QueueUserWorkItem(delegate {
-            Dictionary<string, object> data = null; string message;
+            Dictionary<string, object> data = null; string message; bool completed = false;
             List<InstanceChoice> choices = null;
             try
             {
@@ -234,8 +298,7 @@ internal sealed class MainForm : Form
                 if (action == "List")
                 {
                     choices = ParseChoices(data);
-                    message = "已从此安装读取 " + choices.Count + " 个实例：\r\n" + Convert.ToString(data["Manager"]) + "\r\n" +
-                        (choices.Count == 0 ? "未发现实例，请确认安装目录。不支持自动猜选编号。" : choices.Count == 1 ? "已选择唯一实例；请确认名称和运行状态。" : "请选择实际要操作的实例；不会默认选择编号 0。");
+                    message = "已从此安装读取 " + choices.Count + " 个实例：\r\n" + Convert.ToString(data["Manager"]) + "\r\n";
                 }
                 else
                 {
@@ -246,13 +309,21 @@ internal sealed class MainForm : Form
                         ((action == "Status" || action == "Enable") ? "CLI 版本：" + data["ManagerVersion"] + " / Android：" + data["AndroidVersion"] + "\r\n" + DescribeGame(Convert.ToString(data["GameState"])) + "\r\n" : "") +
                         (data["BackupPath"] == null ? "" : "备份：" + data["BackupPath"] + "\r\n") + "注意：这不是自动验证画质提升或会员开通。";
                 }
+                completed = true;
             }
             catch (Exception ex) { message = "操作未完成验证：\r\n" + ex.Message; }
             if (!IsDisposed) try {
                 BeginInvoke((MethodInvoker)delegate {
-                    if (choices != null) ApplyCatalog(Convert.ToString(data["Manager"]), choices);
-                    else if (data == null) InvalidateCatalog();
+                    if (completed && choices != null) {
+                        ApplyCatalog(Convert.ToString(data["Manager"]), choices);
+                        var active = index.SelectedItem as InstanceChoice;
+                        message += choices.Count == 0 ? "未发现实例，请确认安装目录。" :
+                            active != null ? "当前选中 #" + active.Index + "，请确认名称和运行状态。" :
+                            "请手动选择实际实例；不会自动换到其他实例。";
+                    }
+                    else if (!completed) InvalidateCatalog();
                     else if (selected != null) selected.Running = (bool)data["Running"];
+                    feedbackText = Feedback(action, vm, completed ? data : null);
                     output.Text = message; Busy(false);
                 });
             } catch (ObjectDisposedException) { }
